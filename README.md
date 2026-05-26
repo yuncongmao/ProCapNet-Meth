@@ -1,5 +1,7 @@
 # ProCapNet: Dissecting the *cis*-regulatory syntax of transcription initiation with deep learning
 
+**Fork note ([ProCapNet-Meth](https://github.com/yuncongmao/ProCapNet-Meth)):** This branch extends upstream [kundajelab/ProCapNet](https://github.com/kundajelab/ProCapNet) with **MethylBPNet** — a sequence-to-methylation model (ProCapNet-style dilated CNN + binomial loss on bulk bisulfite counts). Original ProCapNet PRO-cap training and interpretation code is unchanged; methylation training lives alongside it under `src/2_train_models/`.
+
 This repository contains all of the code used for data downloading and processing, model training, evaluation, and interpretation, and downstream analyses used in the ProCapNet paper (preprint: https://www.biorxiv.org/content/10.1101/2024.05.28.596138v2).
 
 In this project, we trained a neural network to predict transcription initiation (measured by PRO-cap experiments) at base-resolution using the BPNet model framework. We then interpreted the model to discover initiation-predictive sequence motifs, characterize how the epistasis between these motifs regulates the rate and positioning of transcription initiation, investigate the sequence logic behind enhancer-RNA, and more.
@@ -54,6 +56,119 @@ See `src/standalone_scripts/`. All you need to do is change the filepaths at the
 
 See below!
 
+**9. I want to train or evaluate the MethylBPNet methylation model (this fork).**
+
+See [MethylBPNet (Phase 1)](#methylbpnet-phase-1) below. Start with `smoke_test_methylation.py`, then full training via `train_methylation.py`, then held-out chr8 prediction via `predict_chr8.py`.
+
+---
+
+## MethylBPNet (Phase 1)
+
+MethylBPNet predicts the probability of CpG methylation at callable CpG anchors from 2114 bp DNA sequence (ProCapNet-style architecture). Training uses methylated read counts `k` and total coverage `n` from BigWigs, with loss evaluated only at positions passing a coverage mask.
+
+### New and modified files
+
+| File | Role |
+|------|------|
+| `src/2_train_models/methylation_model.py` | Dilated CNN head (512 filters, 8 layers by default) |
+| `src/2_train_models/methylation_data.py` | On-the-fly `k` / `n` / mask / sequence dataset |
+| `src/2_train_models/methylation_config.py` | YAML config loader |
+| `src/2_train_models/methylation_metrics.py` | Validation NLL + held-out accuracy metrics |
+| `src/2_train_models/losses.py` | Adds `methylation_binomial_loss` (coverage-weighted BCE) |
+| `src/2_train_models/train_methylation.py` | Training loop, early stopping, W&B, resume |
+| `src/2_train_models/predict_chr8.py` | chr8 BigWig export + held-out metrics |
+| `src/2_train_models/build_callable_anchors.py` | Build train/valid/test CpG anchor BEDs from mask |
+| `src/2_train_models/smoke_test_methylation.py` | Micro/medium smoke tests before full training |
+| `src/2_train_models/config/methylation_paths.yaml` | Full-run paths and hyperparameters |
+| `src/2_train_models/config/methylation_fast.yaml` | Faster config for debugging |
+| `src/2_train_models/config/smoke_subset.yaml` | Tiny smoke anchors |
+| `src/2_train_models/config/smoke_medium.yaml` | Medium smoke anchors |
+
+Cluster Slurm wrappers (optional, not in this repo by default) may live under `scripts/methylation/` or in a separate `meth_scripts` directory on Sherlock.
+
+### Chromosome splits
+
+| Split | Chromosomes | Use |
+|-------|-------------|-----|
+| Train | chr2–chr7, chr9–chr22 | Fit model |
+| Validation (early stop) | chr1 | Tune / stop training |
+| Test (report once) | chr8 | Held-out NLL, BigWig, accuracy metrics |
+
+### Configure paths
+
+Edit `src/2_train_models/config/methylation_paths.yaml` (or pass `--config`). Typical layout on Sherlock:
+
+```
+/scratch/ctc/<user>/meth/
+├── methylation/
+│   ├── bigwig/          # k and n BigWigs
+│   ├── masks/           # e.g. loss_mask_cov10_strict.bw
+│   └── anchors/         # train/valid/test_callable_cpg.bed.gz
+├── reference/           # hg38.fa, hg38.chrom.sizes
+└── results/
+    ├── models/sparse_no_bg/     # model.pt, last.pt, metrics.tsv, config.yaml
+    ├── metrics/sparse_no_bg/    # heldout_nll.tsv, chr8_prediction_metrics.tsv
+    └── predictions/sparse_no_bg/  # chr8_prediction_probability.bw
+```
+
+Do not commit large data, checkpoints, or W&B logs to Git.
+
+### Workflow
+
+```bash
+cd src/2_train_models
+conda activate procapnet   # PyTorch 2.1+ with CUDA sm_90 for H100
+
+# 1) Smoke test (required before full train if using --require-smoke-pass)
+python smoke_test_methylation.py --config config/smoke_subset.yaml --build-anchors
+
+# 2) Build full anchors (if not already built)
+python build_callable_anchors.py --mask masks/loss_mask_cov10_strict.bw
+
+# 3) Full training (GPU)
+python train_methylation.py --config config/methylation_paths.yaml --wandb
+
+# Resume after Slurm timeout:
+python train_methylation.py --config config/methylation_paths.yaml --wandb \
+  --resume-from /scratch/ctc/<user>/meth/results/models/sparse_no_bg/last.pt
+
+# 4) chr8 prediction + metrics (GPU)
+python predict_chr8.py \
+  --checkpoint /scratch/ctc/<user>/meth/results/models/sparse_no_bg/model.pt
+```
+
+### Training outputs
+
+Written under `results_dir` from config (default `results/models/sparse_no_bg/`):
+
+- `model.pt` — best validation NLL checkpoint
+- `last.pt` — latest epoch (for resume)
+- `metrics.tsv` — per-epoch train loss and validation NLL
+- `config.yaml` — frozen run config + `best_val_nll`
+
+W&B project: `methylbpnet` (optional; set in config or env).
+
+### Prediction / evaluation outputs
+
+After `predict_chr8.py`:
+
+| Output | Description |
+|--------|-------------|
+| `results/metrics/.../heldout_nll.tsv` | Coverage-weighted binomial NLL on chr8 (backward compatible) |
+| `results/metrics/.../chr8_prediction_metrics.tsv` | NLL, Pearson/Spearman, MSE/MAE, Brier, accuracy@0.5, coverage-weighted variants |
+| `results/predictions/.../chr8_prediction_probability.bw` | Per-CpG predicted methylation probability on chr8 |
+
+Metrics are computed at all masked CpG positions with coverage &gt; 0 in the 1000 bp output window, not only at anchor centers.
+
+### Upstream ProCapNet
+
+To pull original ProCapNet updates:
+
+```bash
+git fetch upstream
+git merge upstream/main   # or rebase your feature branch
+```
+
 ---
 
 ## Running Everything From Scratch
@@ -106,6 +221,7 @@ That's it!
 - Jacob Schreiber (@jmschrei)'s bpnetlite, tf-modiscolite, and tangermeme repositories are the backbone of this repository
 - Alex Tseng (@amtseng)'s code for model training and evaluation in PyTorch is incorporated into bpnet-lite
 - Otherwise code is authored by Kelly Cochran (@kellycochran)
+- MethylBPNet Phase 1 (`src/2_train_models/methylation_*.py`, `train_methylation.py`, `predict_chr8.py`, etc.) — Stanford CZI T-cell project fork maintained at [yuncongmao/ProCapNet-Meth](https://github.com/yuncongmao/ProCapNet-Meth)
 
 ### Repositories this project uses
 - https://github.com/jmschrei/bpnet-lite
@@ -115,7 +231,7 @@ That's it!
 
 ## Primary Dependencies
 - Python ~ 3.9
-- Pytorch (GPU version) v1.12 (py3.9_cuda11.6_cudnn8.3.2_0)
+- Pytorch (GPU version) v1.12 (py3.9_cuda11.6_cudnn8.3.2_0) — **MethylBPNet full training on H100 uses PyTorch 2.1+ with CUDA 12.1 (`sm_90`)**
 - numpy v1.22
 - pybigwig v0.3.18
 - pyfaidx v0.7
@@ -131,6 +247,7 @@ That's it!
 - logomaker v0.8
 - matplotlib v3.5.2
 - jupyter_core v4.10, IPython v 8.4, and nb_conda_kernels v2.3.1
+- pyyaml, wandb (MethylBPNet training and logging)
 
 ## LICENSE
 
