@@ -1,0 +1,17 @@
+data_root: /scratch/ctc/ymao17/meth/methylation
+k_bw: bigwig/methylation_merged_methylated_counts.bw
+n_bw: bigwig/methylation_merged_coverage.bw
+mask_bw: masks/loss_mask_cov5_strict.bw
+genome: /scratch/ctc/ymao17/meth/reference/hg38.fa
+chrom_sizes: /scratch/ctc/ymao17/meth/reference/hg38.chrom.sizes
+anchors_train: anchors/smoke_medium/train_callable_cpg.bed.gz
+anchors_valid: anchors/smoke_medium/valid_callable_cpg.bed.gz
+results_dir: /scratch/ctc/ymao17/meth/results/smoke_test/medium
+max_epochs: 8
+max_steps_per_epoch: null
+batch_size: 32
+n_filters: 512
+n_layers: 8
+learning_rate: 0.0005
+early_stop_epochs: 3
+seed: 42

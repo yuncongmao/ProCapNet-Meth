@@ -10,6 +10,20 @@ This module contains the losses used by BPNet for training.
 """
 
 import torch
+import torch.nn.functional as F
+
+
+def methylation_binomial_loss(logits, y_true, mask):
+    """Masked coverage-weighted binomial NLL for methylation (Phase 1)."""
+    k = y_true[:, 0, :].float()
+    n = y_true[:, 1, :].float()
+    target = torch.where(n > 0, k / n.clamp_min(1), torch.zeros_like(k))
+    loss_per_pos = F.binary_cross_entropy_with_logits(
+        logits, target, reduction="none"
+    )
+    weights = n * mask.float()
+    return (loss_per_pos * weights).sum() / (weights.sum() + 1e-8)
+
 
 def MNLLLoss(logps, true_counts):
     """A loss function based on the multinomial negative log-likelihood.
