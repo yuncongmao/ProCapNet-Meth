@@ -5,6 +5,9 @@ import argparse
 import os
 import time
 
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
 import numpy as np
 import pyBigWig
 import torch
@@ -238,6 +241,49 @@ def main():
         else np.array([], dtype=np.float64)
     )
     metrics = compute_prediction_metrics(pred_all, target_all, weights=weight_all)
+
+    if pred_all.size > 0:
+        _rng = np.random.default_rng(42)
+        _n_scatter = min(50_000, pred_all.size)
+        _idx = _rng.choice(pred_all.size, size=_n_scatter, replace=False)
+        _px, _tx = pred_all[_idx], target_all[_idx]
+
+        _spearman = metrics.get("spearman_r", float("nan"))
+        _model_nll = metrics.get("binomial_nll", float("nan"))
+        _base_nll = metrics.get("mean_meth_baseline_nll", float("nan"))
+
+        fig, (ax_scatter, ax_hex) = plt.subplots(1, 2, figsize=(12, 5))
+        fig.suptitle(run_name)
+
+        ax_scatter.scatter(_tx, _px, s=1, alpha=0.3, linewidths=0, rasterized=True)
+        ax_scatter.plot([0, 1], [0, 1], color="red", linewidth=0.8)
+        ax_scatter.text(
+            0.03, 0.97,
+            f"Spearman r = {_spearman:.4f}\nModel NLL = {_model_nll:.4f}\nBaseline NLL = {_base_nll:.4f}",
+            transform=ax_scatter.transAxes,
+            va="top", fontsize=8,
+        )
+        ax_scatter.set_xlim(0, 1)
+        ax_scatter.set_ylim(0, 1)
+        ax_scatter.set_xlabel("Observed methylation fraction")
+        ax_scatter.set_ylabel("Predicted probability")
+
+        hb = ax_hex.hexbin(
+            target_all, pred_all, gridsize=100, bins="log",
+            extent=(0, 1, 0, 1), mincnt=1,
+        )
+        ax_hex.plot([0, 1], [0, 1], color="red", linewidth=0.8)
+        fig.colorbar(hb, ax=ax_hex, label="log10(count)")
+        ax_hex.set_xlim(0, 1)
+        ax_hex.set_ylim(0, 1)
+        ax_hex.set_xlabel("Observed methylation fraction")
+        ax_hex.set_ylabel("Predicted probability")
+
+        fig.tight_layout()
+        plot_path = os.path.join(metrics_dir, "chr8_pred_vs_obs.png")
+        fig.savefig(plot_path, dpi=150)
+        plt.close(fig)
+        print(f"Saved scatter/hexbin plot -> {plot_path}")
 
     header, row = format_metrics_tsv_row("chr8", metrics)
     metrics_path = os.path.join(metrics_dir, "chr8_prediction_metrics.tsv")
