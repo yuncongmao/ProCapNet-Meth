@@ -25,11 +25,36 @@ USER_PATHS = {
         "mask_cov10_bw": "/scratch/ctc/ymao17/meth/methylation/masks/loss_mask_cov10_strict.bw",
         "mask_cov5_bw": "/scratch/ctc/ymao17/meth/methylation/masks/loss_mask_cov5_strict.bw",
         "cpg_bed": "/scratch/ctc/ymao17/meth/methylation/annotations/cpg_intervals.bed",
+        "cpg_island_bed": "/scratch/ctc/ymao17/meth/methylation/annotations/cpg_islands.bed",
+        "cpg_shore_bed": "/scratch/ctc/ymao17/meth/methylation/annotations/cpg_shores.bed",
+        "cpg_shelf_bed": "/scratch/ctc/ymao17/meth/methylation/annotations/cpg_shelves.bed",
+        "cpg_opensea_bed": "/scratch/ctc/ymao17/meth/methylation/annotations/cpg_opensea.bed",
         "splits_json": "/scratch/ctc/ymao17/meth/methylation/chrom_splits_fold0.json",
         "anchors_dir": "/scratch/ctc/ymao17/meth/methylation/anchors",
         "results_root": "/scratch/ctc/ymao17/meth/results",
         "configs_dir": "/scratch/ctc/ymao17/meth/configs/methylation_runs",
         "wandb_dir": "/scratch/ctc/ymao17/meth/wandb",
+    },
+    "joccean": {
+        "work_root": "/oak/stanford/groups/wjg/joccean/bpnet_proj/meth",
+        "data_root": "/oak/stanford/groups/wjg/joccean/bpnet_proj/methylation",
+        "reference_dir": "/oak/stanford/groups/wjg/joccean/bpnet_proj/reference",
+        "genome": "/oak/stanford/groups/wjg/joccean/bpnet_proj/reference/hg38.fa",
+        "chrom_sizes": "/oak/stanford/groups/wjg/joccean/bpnet_proj/methylation/_/hg38.chrom.sizes",
+        "k_bw": "/oak/stanford/groups/wjg/joccean/bpnet_proj/methylation/bigwig/methylation_merged_methylated_counts.bw",
+        "n_bw": "/oak/stanford/groups/wjg/joccean/bpnet_proj/methylation/bigwig/methylation_merged_coverage.bw",
+        "mask_cov10_bw": "/oak/stanford/groups/wjg/joccean/bpnet_proj/methylation/masks/callable_cov10.bw",
+        "mask_cov5_bw": "/oak/stanford/groups/wjg/joccean/bpnet_proj/methylation/masks/callable_cov5.bw",
+        "cpg_bed": "/oak/stanford/groups/wjg/joccean/bpnet_proj/methylation/annotations/cpg_intervals.bed",
+        "cpg_island_bed": "/oak/stanford/groups/wjg/joccean/bpnet_proj/methylation/annotations/cpg_islands.bed",
+        "cpg_shore_bed": "/oak/stanford/groups/wjg/joccean/bpnet_proj/methylation/annotations/cpg_shores.bed",
+        "cpg_shelf_bed": "/oak/stanford/groups/wjg/joccean/bpnet_proj/methylation/annotations/cpg_shelves.bed",
+        "cpg_opensea_bed": "/oak/stanford/groups/wjg/joccean/bpnet_proj/methylation/annotations/cpg_opensea.bed",
+        "splits_json": "/oak/stanford/groups/wjg/joccean/bpnet_proj/methylation/_/chrom_splits_fold0.json",
+        "anchors_dir": "/oak/stanford/groups/wjg/joccean/bpnet_proj/methylation/anchors",
+        "results_root": "/oak/stanford/groups/wjg/joccean/bpnet_proj/meth/results",
+        "configs_dir": "/oak/stanford/groups/wjg/joccean/bpnet_proj/meth/configs/methylation_runs",
+        "wandb_dir": "/oak/stanford/groups/wjg/joccean/bpnet_proj/meth/wandb",
     },
     "kotha": {
         "work_root": "/nlp/scr/kotha/procapnet/meth",
@@ -42,6 +67,10 @@ USER_PATHS = {
         "mask_cov10_bw": "/nlp/scr/kotha/procapnet/methylation/masks/callable_cov10.bw",
         "mask_cov5_bw": "/nlp/scr/kotha/procapnet/methylation/masks/callable_cov5.bw",
         "cpg_bed": "/nlp/scr/kotha/procapnet/methylation/annotations/cpg_intervals.bed",
+        "cpg_island_bed": "/nlp/scr/kotha/procapnet/methylation/annotations/cpg_islands.bed",
+        "cpg_shore_bed": "/nlp/scr/kotha/procapnet/methylation/annotations/cpg_shores.bed",
+        "cpg_shelf_bed": "/nlp/scr/kotha/procapnet/methylation/annotations/cpg_shelves.bed",
+        "cpg_opensea_bed": "/nlp/scr/kotha/procapnet/methylation/annotations/cpg_opensea.bed",
         "splits_json": "/nlp/scr/kotha/procapnet/methylation/_/chrom_splits_fold0.json",
         "anchors_dir": "/nlp/scr/kotha/procapnet/methylation/anchors",
         "results_root": "/nlp/scr/kotha/procapnet/meth/results",
@@ -108,6 +137,9 @@ def apply_user_paths(cfg: dict, username: str | None = None, run_name: str | Non
     cfg["anchors_valid"] = str(anchors_dir / "valid_callable_cpg.bed.gz")
     cfg["anchors_test"] = str(anchors_dir / "test_callable_cpg.bed.gz")
     cfg["cpg_bed"] = paths["cpg_bed"]
+    for _ctx_key in ("cpg_island_bed", "cpg_shore_bed", "cpg_shelf_bed", "cpg_opensea_bed"):
+        if _ctx_key in paths:
+            cfg[_ctx_key] = paths[_ctx_key]
     cfg["splits_json"] = paths["splits_json"]
     cfg["results_dir"] = str(Path(paths["results_root"]) / "models" / results_leaf)
     cfg.setdefault("wandb", {})["dir"] = paths["wandb_dir"]

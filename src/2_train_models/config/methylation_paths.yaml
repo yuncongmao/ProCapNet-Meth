@@ -7,6 +7,10 @@ chrom_sizes: /scratch/ctc/ymao17/meth/reference/hg38.chrom.sizes
 anchors_train: anchors/train_callable_cpg.bed.gz
 anchors_valid: anchors/valid_callable_cpg.bed.gz
 anchors_test: anchors/test_callable_cpg.bed.gz
+cpg_island_bed: annotations/cpg_islands.bed
+cpg_shore_bed: annotations/cpg_shores.bed
+cpg_shelf_bed: annotations/cpg_shelves.bed
+cpg_opensea_bed: annotations/cpg_opensea.bed
 results_dir: /scratch/ctc/ymao17/meth/results/models/sparse_no_bg
 max_epochs: 500
 batch_size: 32
