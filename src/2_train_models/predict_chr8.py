@@ -144,7 +144,6 @@ def main():
         collate_fn=collate_methylation,
     )
 
-    # Collect predictions at anchor midpoints for BigWig
     chrom_sizes = {}
     with open(cfg["chrom_sizes"]) as f:
         for line in f:
@@ -152,7 +151,8 @@ def main():
             if len(parts) >= 2:
                 chrom_sizes[parts[0]] = int(parts[1])
 
-    entries = []
+    # pos -> list of predicted probabilities (averaged across overlapping windows)
+    pos_probs = {}
     total_nll = 0.0
     n_batches = 0
     pred_chunks = []
@@ -184,24 +184,29 @@ def main():
                 weight_chunks.append(n[eval_mask].detach().cpu().numpy())
 
             probs_np = probs.cpu().numpy()
+            mask_np = mask.cpu().numpy()
+            _batch_n = probs_np.shape[0]
+            _out_w = ds.out_window
+            _half = _out_w // 2
+            _mids = np.array(
+                [int(test_df.iloc[offset + i]["summit"]) for i in range(_batch_n)],
+                dtype=np.int64,
+            )
+
             if eval_mask.any():
                 _eval_np = eval_mask.cpu().numpy()
-                _batch_n = probs_np.shape[0]
-                _out_w = ds.out_window
-                _mids = np.array(
-                    [int(test_df.iloc[offset + i]["summit"]) for i in range(_batch_n)],
-                    dtype=np.int64,
-                )
-                _offsets = np.arange(_out_w, dtype=np.int64) - _out_w // 2
+                _offsets = np.arange(_out_w, dtype=np.int64) - _half
                 _pos_2d = _mids[:, None] + _offsets[None, :]
                 pos_chunks.append(_pos_2d[_eval_np])
-            for i in range(probs_np.shape[0]):
-                row = test_df.iloc[offset + i]
-                mid = int(row["summit"])
-                # Use center probability from output window
-                p_center = float(probs_np[i, ds.out_window // 2])
-                entries.append((row["chrom"], mid, mid + 2, p_center))
-            offset += probs_np.shape[0]
+
+            for i in range(_batch_n):
+                mid = int(_mids[i])
+                for j in range(_out_w):
+                    if mask_np[i, j] > 0:
+                        pos = mid - _half + j
+                        pos_probs.setdefault(pos, []).append(float(probs_np[i, j]))
+
+            offset += _batch_n
             if (
                 args.progress_every > 0
                 and (
@@ -233,8 +238,6 @@ def main():
         else np.array([], dtype=np.float64)
     )
     metrics = compute_prediction_metrics(pred_all, target_all, weights=weight_all)
-    # Training-style batch-averaged NLL (matches historical heldout_nll.tsv)
-    metrics["binomial_nll"] = avg_nll
 
     header, row = format_metrics_tsv_row("chr8", metrics)
     metrics_path = os.path.join(metrics_dir, "chr8_prediction_metrics.tsv")
@@ -282,8 +285,6 @@ def main():
         ("mse", metrics.get("mse")),
         ("mae", metrics.get("mae")),
         ("accuracy_at_0.5", metrics.get("accuracy_at_0.5")),
-        ("count_pearson_r", metrics.get("count_pearson_r")),
-        ("count_spearman_r", metrics.get("count_spearman_r")),
         ("coverage_weighted_pearson_r", metrics.get("coverage_weighted_pearson_r")),
         ("spearman_r_low (<0.3)",   metrics.get("spearman_r_low")),
         ("spearman_r_mid (0.3-0.7)", metrics.get("spearman_r_mid")),
@@ -297,22 +298,17 @@ def main():
     bw_path = os.path.join(args.out_dir, "chr8_prediction_probability.bw")
     bw = pyBigWig.open(bw_path, "w")
     bw.addHeader(list(chrom_sizes.items()))
-    by_chrom = {}
-    for chrom, start, end, val in entries:
-        by_chrom.setdefault(chrom, ([], [], []))
-        by_chrom[chrom][0].append(start)
-        by_chrom[chrom][1].append(end)
-        by_chrom[chrom][2].append(val)
-    for chrom, (starts, ends, vals) in by_chrom.items():
-        if not starts:
-            continue
-        order = np.argsort(starts)
-        starts = [starts[i] for i in order]
-        ends = [ends[i] for i in order]
-        vals = [float(vals[i]) for i in order]
-        bw.addEntries([chrom] * len(starts), starts, ends=ends, values=vals)
+    if pos_probs:
+        sorted_pos = sorted(pos_probs.keys())
+        avg_vals = [float(np.mean(pos_probs[p])) for p in sorted_pos]
+        bw.addEntries(
+            ["chr8"] * len(sorted_pos),
+            sorted_pos,
+            ends=[p + 1 for p in sorted_pos],
+            values=avg_vals,
+        )
     bw.close()
-    print(f"Wrote {bw_path} ({len(entries)} CpG sites)")
+    print(f"Wrote {bw_path} ({len(pos_probs)} CpG sites)")
 
     _ctx_bed_keys = {
         "island": "cpg_island_bed",

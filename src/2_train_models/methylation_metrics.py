@@ -51,8 +51,6 @@ def compute_prediction_metrics(pred, target, weights=None):
             "mae": float("nan"),
             "brier": float("nan"),
             "accuracy_at_0.5": float("nan"),
-            "count_pearson_r": float("nan"),
-            "count_spearman_r": float("nan"),
             "ece": float("nan"),
         }
 
@@ -93,14 +91,6 @@ def compute_prediction_metrics(pred, target, weights=None):
             denom = np.sqrt(np.sum(w_norm * dx**2) * np.sum(w_norm * dy**2))
             metrics["coverage_weighted_pearson_r"] = (
                 float(np.sum(w_norm * dx * dy) / denom) if denom > 0 else float("nan")
-            )
-            pred_count = pred * w
-            target_count = target * w
-            metrics["count_pearson_r"] = _safe_corr(
-                pred_count, target_count, method="pearson"
-            )
-            metrics["count_spearman_r"] = _safe_corr(
-                pred_count, target_count, method="spearman"
             )
 
     # Baseline NLL: NLL of always predicting the (coverage-weighted) mean methylation
@@ -145,8 +135,6 @@ def format_metrics_tsv_row(chrom, metrics):
         "mae",
         "brier",
         "accuracy_at_0.5",
-        "count_pearson_r",
-        "count_spearman_r",
         "coverage_weighted_pearson_r",
         "coverage_weighted_mse",
         "coverage_weighted_mae",
@@ -166,8 +154,6 @@ def format_metrics_tsv_row(chrom, metrics):
         "mae": metrics.get("mae", float("nan")),
         "brier": metrics.get("brier", float("nan")),
         "accuracy_at_0.5": metrics.get("accuracy_at_0.5", float("nan")),
-        "count_pearson_r": metrics.get("count_pearson_r", float("nan")),
-        "count_spearman_r": metrics.get("count_spearman_r", float("nan")),
         "coverage_weighted_pearson_r": metrics.get(
             "coverage_weighted_pearson_r", float("nan")
         ),
@@ -292,7 +278,6 @@ def format_per_context_metrics_tsv(chrom, per_context):
         "pearson_r", "spearman_r",
         "spearman_r_low", "spearman_r_mid", "spearman_r_high",
         "mse", "mae", "brier", "accuracy_at_0.5",
-        "count_pearson_r", "count_spearman_r",
         "coverage_weighted_pearson_r", "coverage_weighted_mse", "coverage_weighted_mae",
         "ece",
     ]
@@ -315,7 +300,6 @@ def format_per_context_metrics_tsv(chrom, per_context):
             _fmt(m.get("spearman_r_low")), _fmt(m.get("spearman_r_mid")), _fmt(m.get("spearman_r_high")),
             _fmt(m.get("mse")), _fmt(m.get("mae")),
             _fmt(m.get("brier")), _fmt(m.get("accuracy_at_0.5")),
-            _fmt(m.get("count_pearson_r")), _fmt(m.get("count_spearman_r")),
             _fmt(m.get("coverage_weighted_pearson_r")),
             _fmt(m.get("coverage_weighted_mse")),
             _fmt(m.get("coverage_weighted_mae")),
