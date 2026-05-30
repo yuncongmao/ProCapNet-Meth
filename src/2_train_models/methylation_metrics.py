@@ -30,6 +30,7 @@ def compute_prediction_metrics(pred, target, weights=None):
 
   pred, target: 1d arrays of predicted probability and observed fraction (k/n).
   weights: optional per-position coverage (n); used for weighted correlations/MSE.
+           When present, count correlations compare pred * n against k.
     """
     pred = np.asarray(pred, dtype=np.float64)
     target = np.asarray(target, dtype=np.float64)
@@ -43,6 +44,8 @@ def compute_prediction_metrics(pred, target, weights=None):
             "mae": float("nan"),
             "brier": float("nan"),
             "accuracy_at_0.5": float("nan"),
+            "count_pearson_r": float("nan"),
+            "count_spearman_r": float("nan"),
         }
 
     pred = np.clip(pred, 1e-6, 1.0 - 1e-6)
@@ -80,6 +83,14 @@ def compute_prediction_metrics(pred, target, weights=None):
             metrics["coverage_weighted_pearson_r"] = (
                 float(np.sum(w_norm * dx * dy) / denom) if denom > 0 else float("nan")
             )
+            pred_count = pred * w
+            target_count = target * w
+            metrics["count_pearson_r"] = _safe_corr(
+                pred_count, target_count, method="pearson"
+            )
+            metrics["count_spearman_r"] = _safe_corr(
+                pred_count, target_count, method="spearman"
+            )
     return metrics
 
 
@@ -95,6 +106,8 @@ def format_metrics_tsv_row(chrom, metrics):
         "mae",
         "brier",
         "accuracy_at_0.5",
+        "count_pearson_r",
+        "count_spearman_r",
         "coverage_weighted_pearson_r",
         "coverage_weighted_mse",
         "coverage_weighted_mae",
@@ -109,6 +122,8 @@ def format_metrics_tsv_row(chrom, metrics):
         "mae": metrics.get("mae", float("nan")),
         "brier": metrics.get("brier", float("nan")),
         "accuracy_at_0.5": metrics.get("accuracy_at_0.5", float("nan")),
+        "count_pearson_r": metrics.get("count_pearson_r", float("nan")),
+        "count_spearman_r": metrics.get("count_spearman_r", float("nan")),
         "coverage_weighted_pearson_r": metrics.get(
             "coverage_weighted_pearson_r", float("nan")
         ),

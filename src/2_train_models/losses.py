@@ -13,7 +13,15 @@ import torch
 import torch.nn.functional as F
 
 
-def methylation_binomial_loss(logits, y_true, mask):
+def methylation_binomial_loss(
+    logits,
+    y_true,
+    mask,
+    low_methylation_threshold=None,
+    low_methylation_weight=1.0,
+    very_low_methylation_threshold=None,
+    very_low_methylation_weight=1.0,
+):
     """Masked coverage-weighted binomial NLL for methylation (Phase 1)."""
     k = y_true[:, 0, :].float()
     n = y_true[:, 1, :].float()
@@ -22,6 +30,28 @@ def methylation_binomial_loss(logits, y_true, mask):
         logits, target, reduction="none"
     )
     weights = n * mask.float()
+    if low_methylation_threshold is not None and low_methylation_weight != 1.0:
+        target_for_weight = target.clamp(0.0, 1.0)
+        low_weight = torch.full_like(weights, float(low_methylation_weight))
+        weights = torch.where(
+            target_for_weight < float(low_methylation_threshold),
+            weights * low_weight,
+            weights,
+        )
+    if (
+        very_low_methylation_threshold is not None
+        and very_low_methylation_weight != 1.0
+    ):
+        target_for_weight = target.clamp(0.0, 1.0)
+        very_low_weight = torch.full_like(
+            weights,
+            float(very_low_methylation_weight),
+        )
+        weights = torch.where(
+            target_for_weight < float(very_low_methylation_threshold),
+            n * mask.float() * very_low_weight,
+            weights,
+        )
     return (loss_per_pos * weights).sum() / (weights.sum() + 1e-8)
 
 

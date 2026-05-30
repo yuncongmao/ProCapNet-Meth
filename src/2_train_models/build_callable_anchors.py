@@ -10,16 +10,21 @@ import random
 import numpy as np
 import pyBigWig
 
+from methylation_user_paths import get_user_paths, resolve_mask_path
+
+
+USER_PATHS = get_user_paths() or {}
+
 
 def parse_args():
     p = argparse.ArgumentParser(description="Build callable CpG anchor BED files")
     p.add_argument(
         "--data-root",
-        default="/scratch/ctc/ymao17/meth/methylation",
+        default=USER_PATHS.get("data_root", "/scratch/ctc/ymao17/meth/methylation"),
     )
     p.add_argument(
         "--mask",
-        default="masks/loss_mask_cov5_strict.bw",
+        default=USER_PATHS.get("mask_cov5_bw", "masks/loss_mask_cov5_strict.bw"),
         help="Loss mask BigWig relative to data-root",
     )
     p.add_argument(
@@ -39,6 +44,17 @@ def parse_args():
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--out-dir", default=None)
     p.add_argument(
+        "--progress-every",
+        type=int,
+        default=1_000_000,
+        help="Print progress after scanning this many CpG BED rows; set 0 to disable.",
+    )
+    p.add_argument(
+        "--no-count-total",
+        action="store_true",
+        help="Skip the upfront CpG BED row count used for progress percentages.",
+    )
+    p.add_argument(
         "--only-split",
         choices=["train", "valid", "test"],
         default=None,
@@ -50,6 +66,9 @@ def parse_args():
 def splits_path(data_root, splits_json):
     if splits_json:
         return splits_json
+    underscore = os.path.join(data_root, "_", "chrom_splits_fold0.json")
+    if os.path.isfile(underscore):
+        return underscore
     dot = os.path.join(data_root, "\uFF0E", "chrom_splits_fold0.json")
     if os.path.isfile(dot):
         return dot
@@ -69,6 +88,29 @@ def mask_at_midpoint(bw, chrom, start, end):
     return float(v) > 0
 
 
+def count_rows(path):
+    total = 0
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1024 * 1024), b""):
+            total += block.count(b"\n")
+    return total
+
+
+def progress_text(label, scanned, total_rows, n_seen, kept_count):
+    if total_rows:
+        pct = 100.0 * scanned / total_rows
+        remaining = max(total_rows - scanned, 0)
+        return (
+            f"[anchors] {label}: scanned={scanned:,}/{total_rows:,} "
+            f"({pct:.1f}%, remaining={remaining:,}) "
+            f"callable={n_seen:,} kept={kept_count:,}"
+        )
+    return (
+        f"[anchors] {label}: scanned={scanned:,} "
+        f"callable={n_seen:,} kept={kept_count:,}"
+    )
+
+
 def stream_callable(
     cpg_bed,
     mask_bw,
@@ -77,13 +119,25 @@ def stream_callable(
     max_anchors=None,
     seed=42,
     reservoir=None,
+    label="anchors",
+    progress_every=1_000_000,
+    total_rows=None,
 ):
     """Yield or collect callable CpG lines."""
     rng = random.Random(seed)
     kept = []
+    scanned = 0
     n_seen = 0
+    print(f"[anchors] scanning {label}: {cpg_bed}", flush=True)
     with open(cpg_bed, "r") as f:
         for line in f:
+            scanned += 1
+            if progress_every and scanned % progress_every == 0:
+                kept_count = n_seen if max_anchors is None else len(kept)
+                print(
+                    progress_text(label, scanned, total_rows, n_seen, kept_count),
+                    flush=True,
+                )
             if not line.strip() or line.startswith("#"):
                 continue
             parts = line.split("\t")
@@ -110,23 +164,33 @@ def stream_callable(
     if max_anchors is not None:
         for row in kept:
             yield row
+    kept_count = n_seen if max_anchors is None else len(kept)
+    final_text = progress_text(label, scanned, total_rows, n_seen, kept_count)
+    print(final_text.replace(f"[anchors] {label}:", f"[anchors] finished {label}:", 1), flush=True)
 
 
 def write_bed(path, rows):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     opener = gzip.open if path.endswith(".gz") else open
     mode = "wt" if path.endswith(".gz") else "w"
+    n_written = 0
     with opener(path, mode) as out:
         for row in rows:
             out.write(row)
-    print(f"Wrote {path}")
+            n_written += 1
+    print(f"[anchors] wrote {n_written:,} rows: {path}", flush=True)
 
 
 def main():
     args = parse_args()
     data_root = args.data_root
     cpg_bed = os.path.join(data_root, "annotations", "cpg_intervals.bed")
-    mask_path = os.path.join(data_root, args.mask)
+    mask_path = resolve_mask_path(args.mask, data_root=data_root)
+    total_rows = None
+    if not args.no_count_total:
+        print(f"[anchors] counting CpG BED rows: {cpg_bed}", flush=True)
+        total_rows = count_rows(cpg_bed)
+        print(f"[anchors] total CpG BED rows: {total_rows:,}", flush=True)
     with open(splits_path(data_root, args.splits_json)) as f:
         splits = json.load(f)
 
@@ -149,6 +213,9 @@ def main():
                 {"chr21"},
                 max_anchors=2000,
                 seed=args.seed,
+                label="smoke/train",
+                progress_every=args.progress_every,
+                total_rows=total_rows,
             )
         )
         write_bed(os.path.join(out_dir, "train_callable_cpg.bed.gz"), train_rows)
@@ -160,6 +227,9 @@ def main():
                 region_filter=("chr1", 0, 5_000_000),
                 max_anchors=500,
                 seed=args.seed,
+                label="smoke/valid",
+                progress_every=args.progress_every,
+                total_rows=total_rows,
             )
         )
         write_bed(os.path.join(out_dir, "valid_callable_cpg.bed.gz"), val_rows)
@@ -177,6 +247,9 @@ def main():
                 train_chroms,
                 max_anchors=max_train,
                 seed=args.seed,
+                label="smoke_medium/train",
+                progress_every=args.progress_every,
+                total_rows=total_rows,
             )
         )
         write_bed(os.path.join(out_dir, "train_callable_cpg.bed.gz"), train_rows)
@@ -187,6 +260,9 @@ def main():
                 set(splits["valid"]),
                 max_anchors=max_val,
                 seed=args.seed + 1,
+                label="smoke_medium/valid",
+                progress_every=args.progress_every,
+                total_rows=total_rows,
             )
         )
         write_bed(os.path.join(out_dir, "valid_callable_cpg.bed.gz"), val_rows)
@@ -217,6 +293,9 @@ def main():
                 chrom_set,
                 max_anchors=max_a,
                 seed=args.seed,
+                label=split_name,
+                progress_every=args.progress_every,
+                total_rows=total_rows,
             )
         )
         write_bed(

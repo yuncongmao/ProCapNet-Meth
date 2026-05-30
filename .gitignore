@@ -27,6 +27,24 @@ __init__*
 */*old*
 */*/*old*
 tars/
+
+# Local scratch-backed symlinks and generated launch artifacts.
+/annotations
+/configs
+/data
+/deepshap_out
+/figures
+/genomes
+/ism_out
+/model_out
+/models
+/modisco_out
+/motif_calls_out
+/motifs_out
+/slurm_out
+/slurmjobs
+/tars
+/wandb
 src/_figure_notebooks/
 src/prime_editing/
 src/figure_notebooks/fig6_data/

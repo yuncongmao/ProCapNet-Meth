@@ -50,6 +50,10 @@ class MethylationDataset(torch.utils.data.Dataset):
         random_state=None,
     ):
         self.anchors = anchors_df.reset_index(drop=True)
+        self.genome_fa = genome_fa
+        self.k_bw_path = k_bw_path
+        self.n_bw_path = n_bw_path
+        self.mask_bw_path = mask_bw_path
         self.in_window = in_window
         self.out_window = out_window
         self.max_jitter = max_jitter
@@ -57,10 +61,35 @@ class MethylationDataset(torch.utils.data.Dataset):
         self.rng = np.random.RandomState(random_state)
 
         self.seq_flank = (in_window - out_window) // 2
-        self.fasta = Fasta(genome_fa, as_raw=True, sequence_always_upper=True)
-        self.k_bw = pyBigWig.open(k_bw_path)
-        self.n_bw = pyBigWig.open(n_bw_path)
-        self.mask_bw = pyBigWig.open(mask_bw_path)
+        self.fasta = None
+        self.k_bw = None
+        self.n_bw = None
+        self.mask_bw = None
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state["fasta"] = None
+        state["k_bw"] = None
+        state["n_bw"] = None
+        state["mask_bw"] = None
+        return state
+
+    def _ensure_open(self):
+        if self.fasta is None:
+            self.fasta = Fasta(
+                self.genome_fa,
+                as_raw=True,
+                sequence_always_upper=True,
+            )
+        if self.k_bw is None:
+            self.k_bw = pyBigWig.open(self.k_bw_path)
+        if self.n_bw is None:
+            self.n_bw = pyBigWig.open(self.n_bw_path)
+        if self.mask_bw is None:
+            self.mask_bw = pyBigWig.open(self.mask_bw_path)
+
+    def set_random_seed(self, seed):
+        self.rng = np.random.RandomState(seed)
 
     def __len__(self):
         return len(self.anchors)
@@ -102,6 +131,7 @@ class MethylationDataset(torch.utils.data.Dataset):
         return np.stack([k, n], axis=0), mask
 
     def __getitem__(self, idx):
+        self._ensure_open()
         row = self.anchors.iloc[idx]
         chrom = row["chrom"]
         summit = int(row["summit"])
@@ -121,9 +151,14 @@ class MethylationDataset(torch.utils.data.Dataset):
         )
 
     def close(self):
-        self.k_bw.close()
-        self.n_bw.close()
-        self.mask_bw.close()
+        if self.fasta is not None and hasattr(self.fasta, "close"):
+            self.fasta.close()
+        if self.k_bw is not None:
+            self.k_bw.close()
+        if self.n_bw is not None:
+            self.n_bw.close()
+        if self.mask_bw is not None:
+            self.mask_bw.close()
 
 
 def collate_methylation(batch):

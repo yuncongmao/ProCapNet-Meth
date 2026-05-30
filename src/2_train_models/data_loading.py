@@ -8,7 +8,7 @@ import torch
 import os, sys
 from tqdm import tqdm
 
-sys.path.append("../utils")
+sys.path.append(os.path.join(os.path.dirname(os.path.realpath(__file__)), "../utils"))
 from misc import load_chrom_names
 
 

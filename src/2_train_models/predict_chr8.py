@@ -3,6 +3,7 @@
 
 import argparse
 import os
+import time
 
 import numpy as np
 import pyBigWig
@@ -31,7 +32,48 @@ def parse_args():
         default="/scratch/ctc/ymao17/meth/results/predictions/sparse_no_bg",
     )
     p.add_argument("--batch-size", type=int, default=32)
+    p.add_argument("--num-workers", type=int, default=0)
+    p.add_argument("--progress-every", type=int, default=1000)
+    p.add_argument(
+        "--max-anchors",
+        type=int,
+        default=None,
+        help="Evaluate at most this many chr8 anchors for quick checks.",
+    )
+    p.add_argument(
+        "--sample-seed",
+        type=int,
+        default=42,
+        help="Seed used when --max-anchors samples a subset.",
+    )
     return p.parse_args()
+
+
+def _format_duration(seconds):
+    if seconds is None or not np.isfinite(seconds):
+        return "?"
+    seconds = max(0, int(seconds))
+    hours, rem = divmod(seconds, 3600)
+    minutes, seconds = divmod(rem, 60)
+    if hours:
+        return f"{hours}h{minutes:02d}m"
+    if minutes:
+        return f"{minutes}m{seconds:02d}s"
+    return f"{seconds}s"
+
+
+def _progress_text(done, total, elapsed, width=28):
+    frac = min(max(done / max(total, 1), 0.0), 1.0)
+    filled = int(round(frac * width))
+    bar = "#" * filled + "-" * (width - filled)
+    rate = done / max(elapsed, 1e-8)
+    remaining = (total - done) / rate if rate > 0 else None
+    return (
+        f"[{bar}] {100.0 * frac:5.1f}% "
+        f"elapsed={_format_duration(elapsed)} "
+        f"eta={_format_duration(remaining)} "
+        f"anchors/s={rate:.1f}"
+    )
 
 
 def main():
@@ -62,6 +104,18 @@ def main():
     test_df = load_anchors_bed(test_path)
     test_df = test_df[test_df["chrom"] == "chr8"].reset_index(drop=True)
     print(f"chr8 test anchors: {len(test_df)}")
+    if args.max_anchors is not None and len(test_df) > args.max_anchors:
+        full_count = len(test_df)
+        test_df = (
+            test_df.sample(n=args.max_anchors, random_state=args.sample_seed)
+            .sort_values(["chrom", "start", "end"])
+            .reset_index(drop=True)
+        )
+        print(
+            f"Sampled chr8 anchors: {len(test_df):,} / {full_count:,} "
+            f"(seed={args.sample_seed})",
+            flush=True,
+        )
 
     ds = MethylationDataset(
         test_df,
@@ -69,12 +123,16 @@ def main():
         cfg["k_bw"],
         cfg["n_bw"],
         cfg["mask_bw"],
+        max_jitter=0,
         reverse_complement=False,
+        random_state=args.sample_seed,
     )
     loader = DataLoader(
         ds,
         batch_size=args.batch_size,
         shuffle=False,
+        num_workers=args.num_workers,
+        pin_memory=(device == "cuda"),
         collate_fn=collate_methylation,
     )
 
@@ -94,8 +152,9 @@ def main():
     weight_chunks = []
 
     offset = 0
+    t0 = time.time()
     with torch.no_grad():
-        for seq, y_true, mask in loader:
+        for batch_idx, (seq, y_true, mask) in enumerate(loader, start=1):
             seq = seq.to(device)
             y_true = y_true.to(device)
             mask = mask.to(device)
@@ -123,6 +182,21 @@ def main():
                 p_center = float(probs_np[i, ds.out_window // 2])
                 entries.append((row["chrom"], mid, mid + 2, p_center))
             offset += probs_np.shape[0]
+            if (
+                args.progress_every > 0
+                and (
+                    batch_idx == 1
+                    or batch_idx % args.progress_every == 0
+                    or batch_idx == len(loader)
+                )
+            ):
+                elapsed = max(time.time() - t0, 1e-8)
+                print(
+                    f"chr8 eval {batch_idx:,}/{len(loader):,} "
+                    f"anchors={offset:,}/{len(test_df):,} "
+                    f"{_progress_text(offset, len(test_df), elapsed)}",
+                    flush=True,
+                )
 
     avg_nll = total_nll / max(n_batches, 1)
     pred_all = (
@@ -162,6 +236,8 @@ def main():
         ("mse", metrics.get("mse")),
         ("mae", metrics.get("mae")),
         ("accuracy_at_0.5", metrics.get("accuracy_at_0.5")),
+        ("count_pearson_r", metrics.get("count_pearson_r")),
+        ("count_spearman_r", metrics.get("count_spearman_r")),
         ("coverage_weighted_pearson_r", metrics.get("coverage_weighted_pearson_r")),
     ):
         print(f"  {key}: {val:.6f}")

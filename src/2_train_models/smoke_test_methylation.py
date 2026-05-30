@@ -51,7 +51,7 @@ def main():
                 script,
                 "--smoke",
                 "--mask",
-                "masks/loss_mask_cov5_strict.bw",
+                cfg["mask_bw"],
                 "--data-root",
                 cfg["data_root"],
             ]
